@@ -1,0 +1,6 @@
+/batched-benchmark
+/results/
+/decode-run*/
+/prefill-run*/
+/capacity*.json
+/decode*.json

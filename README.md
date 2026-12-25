@@ -1,61 +1,35 @@
-# Benchmarking vLLM
+# Prefill 与 Decode 独立测速
 
-## Downloading the ShareGPT dataset
+**特别注意：本工具并非开箱即用，测速前需要推理引擎做一些适配，详见[服务端要求](docs/server.md)**
 
-You can download the dataset by running:
+本工具通过 `/v1/completions` 分别测试推理服务处理输入（Prefill）和生成输出（Decode）的性能，主要看单卡吞吐和单条请求的生成速度。
+
+测速前请完成模型预热。使用 Agent 接入时先读 [AGENTS.md](AGENTS.md)。输入和输出长度均按 token 数计算，1k = 1000，1M = 1000000。
+
+## 构建客户端
+
+在 `go.mod` 所在目录用 Go 1.22 或更新版本构建客户端。
+
 ```bash
-wget https://huggingface.co/datasets/anon8231489123/ShareGPT_Vicuna_unfiltered/resolve/main/ShareGPT_V3_unfiltered_cleaned_split.json
+go build -trimpath -buildvcs=false -o batched-benchmark ./cmd/benchmark
 ```
 
-# Benchmark with OB
-## 获取OB
-因为当前没有整理ob的代码，所以仅提供ob可执行文件给外部用户使用，有需求请邮件联系
+运行方式、接口约定和测速口径见 [Prefill 测速](docs/prefill.md) 和 [Decode 测速](docs/decode.md)。
 
-## 数据准备
-生成prompts，可使用`benchmarks/generate_ob_tests.py`，建议使用所测模型对应的tokenizer
-```sh
-# 可以设置自己的默认值，来减少命令行参数的配置; 建议直接用batched_benchamrk, 则不需要手动调用generate_ob_tests.py
-python3 generate_ob_tests.py --min-tokens 1024 --max-tokens 1024 --count 1000 --tokenizer YOUR-HUGGINGFACE-TOKENIZER --output output.jsonl --dataset YOUR-DOWNLOADED-SHAREGPT-V3-DATASET
-```
+## 通用参数
 
-## OB 原生测试
-```sh
-ob -e "http://localhost:8888/v1" -m model-name -i ./corpora/tokens-1024-1024.jsonl -n 1000 --max-tokens 128 -c 100 --verbose
-```
+- `-endpoint` 必填，指定完整的 Completions URL。客户端直连服务，忽略代理环境变量。
+- `-num-gpus` 必填。GPU 泛指 GPU、NPU、TPU 等硬件加速器。填写该阶段实际参与推理的物理设备总数，覆盖所有节点和并行实例。
+- `-workload` 指定 JSON 负载文件。客户端按顺序运行全部测试点，试跑时可选取少量测试点组成新的 JSON 数组。
+- `-out` 必填，每次指定一个新的结果目录。
+- 默认省略 `model`。需要模型名或鉴权时，可追加 `-model my-model -header "Authorization: Bearer $TOKEN"`。`-header` 可重复指定。
 
-## Batched Benchmark
+## 查看成绩
 
-### 简介
-* **基于 ob** 的批量测速脚本
-* 依赖`generate_ob_tests.py`生成prompt
-* 依赖`analyze_result.py`根据原始输出生成markdown表格
-* 可使用`compare_result.py`比较两次测试的结果
+`summary.jsonl` 每行对应一个测试点。先看 `valid`，无效点的吞吐为 `null`，原因见 `reason`。在相同设备型号、精度和负载下比较以下指标，TPS 表示每秒处理的 token 数。
 
-### 完整benchmark流程
-* 部署vllm
-* 安装测速脚本需要的依赖项，比如直接 `pip install -r ./requirements.txt`
-* 根据实际测试需求编写config文件，通常可以直接使用`full.yml`，如需修改可以参考`batched_benchmark_template.yml`的格式
-* 调用`batched_benchmark.py`，参考命令
-  ```sh
-  # 可以设置自己的默认值，来减少命令行参数的配置
-  python3 batched_benchmark.py -e ob -c ./full.yml -s http://localhost:8888/v1 -p /your/path/to/prompt -t /your/tokenism/path -d /your/path/to/ShareGPT_V3_unfiltered_cleaned_split.5000.json -o ./results
-  ```
-  * 具体命令含义可以`python3 ./batched_benchmark.py --help`查看，下面有简单解释
-  * `-e ob`是指定测速可执行文件`ob`的路径
-  * `-c ./full.yml`是指定测速配置文件的路径
-  * `-s http://localhost:8888/v1`是指定vllm服务的地址，根据实际情况修改
-  * `-p ...`是指定prompt路径，指向预先生成的prompt目录，缺少的部分会根据`-t -d`来生成，务必保证提供的prompt文件匹配待测模型，否则可能导致prompt长度不符合预期
-  * `-t ...`是指定tokenizer模型路径，一般等于待测模型的地址，用于生成prompt，如果`-p`已满足需求则不需要设置该项
-  * `-d ...`是指定dataset路径，作为生成prompt的语料来源，如果`-p`已满足需求则不需要设置该项
-  * `-o ./outputs`是指定输出目录，注意事先不能存在该目录
-  * 输出在`batched_benchmark.py`输出目录的`final_results`子目录
-* (optional) `compare_result.py`可用来生成两次不同原始结果的比较
-  * 方式一 `python3 compare_result.py -b <A_results/raw_results> -c <B_results/raw_results> -o <result.md>`
-    * Note: 此命令涉及的目录是`batched_benchmark.py`输出目录的`raw_results`子目录
-  * 方式二 `python3 compare_result.py -b <baseline.json> -c <current.json> -f json -o <result.md>`
-    * 此命令涉及的json文件是`batched_benchmark.py`输出目录的`final_results/summary.json`
-
-### 备注
-* `batched_benchmark.py`的输出文件夹不能事先存在（防止误操作覆盖之前的原始输出）
-* 注意可能会出现失败请求数比较多的情况，会打印`WARN: fname=... num_failed=431`，此时的测速结果不可信，请排查问题重新测试
-* full.yml中预置了一些benchmark的case，为了避免batched_benchmark每次重复generate prompt, 可以预生成一些常用长度的prompt文件(prompt-len.jsonl, 比如130000.jsonl)，然后用batched_benchamrk.py的`-p`选项传递prompt文件的所在目录
+| 指标 | 含义 |
+| --- | --- |
+| `prefill_tps_per_gpu` | Prefill 单卡吞吐 |
+| `decode_tps_per_gpu` | Decode 单卡吞吐 |
+| `tps_per_request` | Decode 单条请求的平均生成速度 |

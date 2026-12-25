@@ -1,0 +1,8 @@
+[
+  {"prompt_tokens": 8000, "max_concurrency": 2048},
+  {"prompt_tokens": 32000, "max_concurrency": 1024},
+  {"prompt_tokens": 128000, "max_concurrency": 512},
+  {"prompt_tokens": 256000, "max_concurrency": 256},
+  {"prompt_tokens": 512000, "max_concurrency": 128},
+  {"prompt_tokens": 1000000, "max_concurrency": 64}
+]
